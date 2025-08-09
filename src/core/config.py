@@ -1,0 +1,23 @@
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT_DIR = str(Path(__file__).parent.parent.parent)
+
+class AppSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ROOT_DIR, env_file_encoding="utf-8")
+
+    # MongoDB configs
+    # MONGODB_USERNAME: str
+    # MONGODB_PASSWORD: str
+    MONGO_DATABASE_HOST: str
+    MONGO_DATABASE_NAME: str = "email"
+
+    # MQ config
+    RABBITMQ_DEFAULT_USERNAME: str = "guest"
+    RABBITMQ_DEFAULT_PASSWORD: str = "guest"
+    RABBITMQ_HOST: str = "mq"
+    RABBITMQ_PORT: int = 5672
+
+
+settings = AppSettings()

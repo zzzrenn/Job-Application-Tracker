@@ -1,0 +1,9 @@
+.venv/
+**/*.pyc
+.env
+data/
+config/
+logs/
+models/
+.vscode/
+archive/

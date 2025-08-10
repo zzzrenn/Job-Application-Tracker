@@ -27,7 +27,7 @@ repos:
       hooks:
         # try to fix what is possible
         - id: ruff
-          args: ["--fix", "--exclude", "__init__.py"]
+          args: ["--fix", "--exclude", "__init__.py", "--ignore", "E402"]
         - id: ruff
           name: ruff sort imports
           args: ["--fix", "--select", "I"]

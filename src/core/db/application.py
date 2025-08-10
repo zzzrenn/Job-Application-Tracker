@@ -124,3 +124,15 @@ class RawEntry(BaseEntry):
 
     class Settings:
         name = "raw_entry"
+
+
+class ProcessedEntry(BaseEntry):
+    message_id: str
+    job_title: str
+    job_company: str
+    job_location: str
+    application_status: str
+    received_at: str
+
+    class Settings:
+        name = "processed_entry"

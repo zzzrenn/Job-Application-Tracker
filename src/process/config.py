@@ -21,5 +21,8 @@ class AppSettings(BaseSettings):
     RABBITMQ_PORT: int = 5673
     RABBITMQ_QUEUE_NAME: str = "default"
 
+    OPENAI_MODEL_ID: str
+    OPENAI_API_KEY: str
+
 
 settings = AppSettings()

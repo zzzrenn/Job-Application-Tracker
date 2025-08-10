@@ -122,10 +122,20 @@ class EmailMonitor:
                 ).decode("utf-8")
 
             # Parse date
+            # the timezone is in two formats:
+            # Thu, 31 Jul 2025 15:04:40 +0000 (UTC)
+            # Sat, 09 Aug 2025 21:51:53 GMT
+            # where the timezone can be any
+            # Remove any timezone name in parentheses
+            if "(" in date:
+                date = date.split("(")[0].strip()
+
+            # Try parsing with timezone abbreviation (e.g. GMT)
             try:
-                parsed_date = datetime.strptime(date, "%a, %d %b %Y %H:%M:%S %z")
+                parsed_date = datetime.strptime(date, "%a, %d %b %Y %H:%M:%S %Z")
             except ValueError:
-                parsed_date = datetime.now()
+                # Try parsing with offset format (e.g. +0000)
+                parsed_date = datetime.strptime(date, "%a, %d %b %Y %H:%M:%S %z")
 
             return {
                 "gmail_id": message_id,

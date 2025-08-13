@@ -21,7 +21,8 @@ logger = get_logger(__name__)
 class EmailMonitor:
     """
     Monitors incoming emails, classifies them, and stores them in MongoDB.
-    Processes emails from the last 24 hours and any new incoming emails.
+    Can process emails from an arbitrary number of days and any new incoming emails.
+    Processes emails chronologically starting from the oldest.
     """
 
     def __init__(
@@ -55,7 +56,7 @@ class EmailMonitor:
 
     def _initialize_gmail_service(self):
         """Initialize Gmail API service with proper scopes."""
-        # Extended scopes for reading and modifying emails
+        # Scopes for reading and modifying emails
         scopes = [
             "https://www.googleapis.com/auth/gmail.readonly",
             "https://www.googleapis.com/auth/gmail.modify",
@@ -100,7 +101,8 @@ class EmailMonitor:
                 (h["value"] for h in headers if h["name"] == "From"), "Unknown Sender"
             )
             date = next(
-                (h["value"] for h in headers if h["name"] == "Date"), "Unknown Date"
+                (h["value"] for h in headers if h["name"].lower() == "date"),
+                "Unknown Date",
             )
             to = next(
                 (h["value"] for h in headers if h["name"] == "To"), "Unknown Recipient"
@@ -376,15 +378,15 @@ class EmailMonitor:
             logger.error(f"Error checking if email {message_id} is processed: {e}")
             return False
 
-    def _get_emails_from_last_24h(self) -> List[Dict]:
-        """Get emails from the last 24 hours."""
+    def _get_emails_from_days(self, days: int) -> List[Dict]:
+        """Get emails from the last N days."""
         try:
-            # Calculate timestamp for 24 hours ago
-            yesterday = datetime.now() - timedelta(hours=24)
-            yesterday_timestamp = int(yesterday.timestamp() * 1000)
+            # Calculate timestamp for N days ago
+            days_ago = datetime.now() - timedelta(days=days)
+            days_ago_timestamp = int(days_ago.timestamp() * 1000)
 
-            # Query Gmail for messages from the last 24 hours
-            query = f"after:{yesterday_timestamp // 1000}"
+            # Query Gmail for messages from the last N days
+            query = f"after:{days_ago_timestamp // 1000}"
 
             results = (
                 self.service.users()
@@ -393,18 +395,58 @@ class EmailMonitor:
                     userId="me",
                     labelIds=["INBOX"],
                     q=query,
-                    maxResults=1000,  # Get more emails for initial processing
+                    maxResults=10000,  # Get more emails for initial processing
                 )
                 .execute()
             )
 
             messages = results.get("messages", [])
-            logger.info(f"Found {len(messages)} emails from the last 24 hours")
+            logger.info(f"Found {len(messages)} emails from the last {days} days")
+
+            # Sort messages by internal date (oldest first)
+            if messages:
+                # Get full message details to sort by internal date
+                sorted_messages = []
+                for msg in messages:
+                    # skip if already processed
+                    if self._check_email_processed(msg["id"]):
+                        continue
+
+                    try:
+                        msg_detail = (
+                            self.service.users()
+                            .messages()
+                            .get(
+                                userId="me",
+                                id=msg["id"],
+                                format="metadata",
+                                metadataHeaders=["Date"],
+                            )
+                            .execute()
+                        )
+                        # Extract internal date for sorting
+                        internal_date = msg_detail.get("internalDate", "0")
+                        sorted_messages.append(
+                            {"id": msg["id"], "internal_date": internal_date}
+                        )
+                    except Exception as e:
+                        logger.warning(
+                            f"Could not get metadata for message {msg['id']}: {e}"
+                        )
+                        # Fallback to original message
+                        sorted_messages.append(msg)
+
+                # Sort by internal date (oldest first)
+                sorted_messages.sort(key=lambda x: x.get("internal_date", "0"))
+                logger.info(
+                    f"Sorted {len(sorted_messages)} messages chronologically (oldest first)"
+                )
+                return sorted_messages
 
             return messages
 
         except HttpError as error:
-            logger.error(f"Error getting emails from last 24h: {error}")
+            logger.error(f"Error getting emails from last {days} days: {error}")
             return []
 
     def _get_new_emails(self) -> List[Dict]:
@@ -435,29 +477,45 @@ class EmailMonitor:
             logger.error(f"Error getting new emails: {error}")
             return []
 
-    def process_initial_24h_emails(self, confidence_threshold: float = 0.5) -> Dict:
+    def process_emails_from_days(
+        self, days: int = 1, confidence_threshold: float = 0.5
+    ) -> Dict:
         """
-        Process emails from the last 24 hours and store them in MongoDB.
+        Process emails from the last N days and store them in MongoDB.
+        Starts from the oldest email and processes all emails in chronological order.
 
         Args:
+            days: Number of days to look back for emails (default: 1)
             confidence_threshold: Minimum confidence score to classify as job application
 
         Returns:
             Dictionary with processing statistics
         """
-        logger.info("Processing emails from the last 24 hours...")
+        logger.info(f"Processing emails from the last {days} days...")
 
-        messages = self._get_emails_from_last_24h()
+        messages = self._get_emails_from_days(days)
         if not messages:
             return {"processed": 0, "stored": 0, "errors": 0}
 
         stats = {"processed": 0, "stored": 0, "errors": 0}
+        total_messages = len(messages)
 
-        for message in messages:
+        logger.info(
+            f"Starting to process {total_messages} emails chronologically (oldest first)"
+        )
+
+        for i, message in enumerate(messages, 1):
             message_id = message["id"]
+
+            # Progress logging
+            if i % 10 == 0 or i == total_messages:
+                logger.info(
+                    f"Processing email {i}/{total_messages} ({(i / total_messages) * 100:.1f}%)"
+                )
 
             # Skip if already processed (check MongoDB)
             if self._check_email_processed(message_id):
+                logger.debug(f"Skipping already processed email {message_id}")
                 continue
 
             try:
@@ -465,6 +523,7 @@ class EmailMonitor:
                 email_content = self._get_email_content(message_id)
                 if not email_content:
                     stats["errors"] += 1
+                    logger.warning(f"Could not get content for email {message_id}")
                     continue
 
                 # Classify the email
@@ -482,11 +541,12 @@ class EmailMonitor:
                 if self._store_email_in_mongodb(email_content, classification_result):
                     stats["stored"] += 1
                     logger.info(
-                        f"Stored email: Subject: '{email_content['subject'][:50]}...' "
+                        f"Stored email {i}/{total_messages}: Subject: '{email_content['subject'][:50]}...' "
                         f"Classification: {is_job_application} (confidence: {confidence:.3f})"
                     )
                 else:
                     stats["errors"] += 1
+                    logger.error(f"Failed to store email {message_id} in MongoDB")
 
                 stats["processed"] += 1
 
@@ -494,7 +554,7 @@ class EmailMonitor:
                 logger.error(f"Error processing email {message_id}: {e}")
                 stats["errors"] += 1
 
-        logger.info(f"Initial 24h processing complete. Stats: {stats}")
+        logger.info(f"Processing complete for last {days} days. Stats: {stats}")
         return stats
 
     def process_new_emails(self, confidence_threshold: float = 0.5) -> Dict:
@@ -556,7 +616,10 @@ class EmailMonitor:
         return stats
 
     def start_monitoring(
-        self, interval_seconds: int = 300, confidence_threshold: float = 0.5
+        self,
+        interval_seconds: int = 300,
+        confidence_threshold: float = 0.5,
+        initial_days: int = 1,
     ):
         """
         Start continuous monitoring of new emails.
@@ -564,13 +627,20 @@ class EmailMonitor:
         Args:
             interval_seconds: Interval between monitoring cycles (default: 5 minutes)
             confidence_threshold: Minimum confidence score to classify as job application
+            initial_days: Number of days to process initially (default: 1 day)
         """
-        logger.info(f"Starting email monitoring (interval: {interval_seconds}s)")
+        logger.info(
+            f"Starting email monitoring (interval: {interval_seconds}s, initial days: {initial_days})"
+        )
 
         try:
-            # First, process emails from the last 24 hours
-            logger.info("Starting initial processing of emails from last 24 hours...")
-            initial_stats = self.process_initial_24h_emails(confidence_threshold)
+            # First, process emails from the specified number of days
+            logger.info(
+                f"Starting initial processing of emails from last {initial_days} days..."
+            )
+            initial_stats = self.process_emails_from_days(
+                initial_days, confidence_threshold
+            )
             logger.info(f"Initial processing complete: {initial_stats}")
 
             # Then start continuous monitoring

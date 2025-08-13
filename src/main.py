@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Simple main file to start the email monitor.
 This script initializes the EmailMonitor and starts monitoring emails.
@@ -43,11 +42,11 @@ def main():
 
         logger.info("Email Monitor initialized successfully")
 
-        # Start monitoring with 5-minute intervals and 0.5 confidence threshold
         logger.info("Starting email monitoring...")
         monitor.start_monitoring(
-            interval_seconds=10,  # 10 seconds
+            interval_seconds=10,
             confidence_threshold=0.8,
+            initial_days=100,
         )
 
     except KeyboardInterrupt:

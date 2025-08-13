@@ -136,3 +136,19 @@ class ProcessedEntry(BaseEntry):
 
     class Settings:
         name = "processed_entry"
+
+
+class OrganizedEntry(BaseEntry):
+    job_company: str
+    job_title: str
+    application_status: str
+    applied_at: str  # The date when the application was first applied
+    message_ids: List[str]  # List of message_ids in chronological order
+    job_location: str
+    last_updated_at: str  # The date when the application was last updated
+    total_applications: int = (
+        1  # Count of applications for this company+title combination
+    )
+
+    class Settings:
+        name = "organized_entry"
